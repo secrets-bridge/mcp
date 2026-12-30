@@ -1,0 +1,134 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.x"
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - run: go mod download
+      - run: go build ./...
+      - run: go vet ./...
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - run: go test -race -count=1 ./...
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14.0
+
+  tidy:
+    name: tidy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+      - run: |
+          go mod tidy
+          if ! git diff --exit-code -- go.mod go.sum; then
+            echo "::error::go.mod or go.sum is not tidy. Run 'go mod tidy' locally and commit the result."
+            exit 1
+          fi
+
+  # This server MUST NOT carry a DB, Redis/KV, or ORM driver in its
+  # dependency graph. It reads everything through the control plane API
+  # and holds no state beyond one session file, so a driver appearing
+  # here means something has started talking to storage directly.
+  #
+  # A permitted-prefix ALLOWLIST would be the tighter design, but the
+  # transitive graph churns on every dependency bump, so an allowlist
+  # would be brittle and high-noise. This is a deny-list instead: broad
+  # (SQL, SQLite, alternative Redis/Valkey clients, MSSQL, ClickHouse,
+  # ORMs, etcd), and matched as a SUBSTRING rather than an anchored
+  # prefix, so a vanity import path or a fork mirror cannot slip a
+  # driver past the grep.
+  no-db-or-redis:
+    name: no-db-or-redis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: check go.sum for forbidden drivers
+        run: |
+          set -e
+          FORBIDDEN_PATTERNS=(
+            # SQL drivers
+            "github.com/jackc/pgx"
+            "github.com/lib/pq"
+            "github.com/go-sql-driver/mysql"
+            "go-mssqldb"
+            "clickhouse-go"
+            # SQLite (embedded SQL)
+            "modernc.org/sqlite"
+            "mattn/go-sqlite3"
+            "glebarez/sqlite"
+            # NoSQL
+            "go.mongodb.org/mongo-driver"
+            # Redis / Valkey / KV clients
+            "github.com/redis/go-redis"
+            "github.com/go-redis/redis"
+            "github.com/gomodule/redigo"
+            "rueidis"
+            "valkey-go"
+            "mediocregopher/radix"
+            "go.etcd.io/etcd"
+            # ORMs
+            "gorm.io"
+            "uptrace/bun"
+          )
+          status=0
+          for pat in "${FORBIDDEN_PATTERNS[@]}"; do
+            # -F: literal substring (dots are not wildcards); -i: catch a
+            # fork that varies only in case; no anchor: catch vanity paths.
+            if grep -q -i -F -- "${pat}" go.sum; then
+              echo "::error file=go.sum::forbidden dependency matched: ${pat}"
+              echo "this server must not depend on a DB, Redis/KV, or ORM driver"
+              status=1
+            fi
+          done
+          exit $status
