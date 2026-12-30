@@ -9,8 +9,8 @@
 // plane and is the agent's job rather than this server's. Keeping two
 // copies of security-critical code is a real cost: a fix here will not
 // reach the agent. The right home is `core`, which is infra-free and
-// already shared, and promoting it is tracked separately rather than
-// blocking this scaffold.
+// already shared. Promoting it is secrets-bridge/core#53, kept out of
+// this scaffold so it does not block on a three-repo change.
 package transport
 
 import (
