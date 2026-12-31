@@ -2,7 +2,7 @@
 
 Model Context Protocol server for Secrets Bridge, for developers.
 
-Status: planning. The repo holds no implementation yet. See [#1](https://github.com/secrets-bridge/mcp/issues/1) for the build sequence.
+Status: scaffold. The server starts, authorizes against a control plane and speaks MCP over stdio, but registers no tools yet. The read surface is [#3](https://github.com/secrets-bridge/mcp/issues/3) and the write surface is [#4](https://github.com/secrets-bridge/mcp/issues/4). See [#1](https://github.com/secrets-bridge/mcp/issues/1) for the whole sequence.
 
 ## What this is
 
@@ -58,14 +58,39 @@ It does not have a machine identity of its own. "What happened to my request" ne
 
 The session is an ordinary session, so logout, revocation and expiry already work. That preserves the reason the control plane has no user-level API token rather than working around it.
 
+## Running it
+
+```bash
+go build ./cmd/mcp-server
+SB_CP_ENDPOINT=https://secrets.example.com ./mcp-server
+```
+
+On first run it prints a URL and a short code to stderr and waits. Open the URL, enter the code, approve, and the session is stored. Later runs reuse it until it expires.
+
+Point an MCP client at the binary. stdout carries the protocol, so every log line and the approval prompt go to stderr.
+
+## Configuration
+
+| Variable | Flag | Default | Purpose |
+|---|---|---|---|
+| `SB_CP_ENDPOINT` | `--cp-endpoint` | required | Control plane base URL |
+| `SB_SESSION_FILE` | `--session-file` | under the user config dir | Where the session is stored, at mode 0600 |
+| `SB_CLIENT_NAME` | `--client-name` | `mcp-server on <hostname>` | How this client appears on the approval page, and in the list a person revokes from |
+| `SB_INSECURE_TRANSPORT` | `--insecure-transport` | false | Allow plain `http://`. Dev only; the server refuses it otherwise |
+| `SB_CP_CA_FILE` | `--cp-ca-file` | unset | PEM bundle to trust instead of system roots, not in addition to them |
+| `SB_CP_TLS_SERVER_NAME` | `--cp-tls-server-name` | unset | SNI override |
+| `SB_REQUIRE_PQ_TLS` | `--require-pq-tls` | false | Require TLS 1.3 with the X25519MLKEM768 hybrid key exchange |
+| `LOG_LEVEL` | `--log-level` | info | debug, info, warn or error |
+
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `cmd/mcp-server` | Entry point, configuration, transport |
+| `cmd/mcp-server` | Entry point, configuration, stdio transport |
 | `internal/client` | Typed control plane HTTP client |
 | `internal/session` | Device flow and session storage |
-| `internal/tools` | One file per tool group |
+| `internal/transport` | TLS posture for control plane traffic |
+| `internal/observability` | Structured logger, stderr only |
 
 ## Rules
 
